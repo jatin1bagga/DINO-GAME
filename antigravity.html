@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Antigravity Dino — AI Learning Mode</title>
+  <style>
+    * { margin:0; padding:0; box-sizing:border-box; }
+    body {
+      background:#0d0d1a;
+      display:flex; flex-direction:column;
+      align-items:center; justify-content:center;
+      min-height:100vh;
+      font-family:'Courier New',monospace;
+    }
+    #wrapper { position:relative; }
+    canvas { display:block; image-rendering:pixelated; }
+    #hud {
+      position:absolute; top:8px; left:8px;
+      background:rgba(0,0,0,0.85);
+      color:#ff44cc; font-size:11px; line-height:1.7;
+      padding:7px 12px; border-radius:5px;
+      min-width:210px; display:none;
+    }
+    #hud.on { display:block; }
+    #hint { margin-top:10px; color:#666; font-size:12px; text-align:center; }
+  </style>
+</head>
+<body>
+<div id="wrapper">
+  <canvas id="c"></canvas>
+  <div id="hud">
+    <div style="color:#fff;margin-bottom:4px">&#129302; AI — Antigravity Mode</div>
+    <div id="h-action">Action   : —</div>
+    <div id="h-grav">Gravity  : &#8595; Normal</div>
+    <div id="h-eps">Epsilon  : —</div>
+    <div id="h-ep">Episode  : —</div>
+    <div id="h-sc">Score    : —</div>
+  </div>
+</div>
+<div id="hint">SPACE = Flip Gravity &nbsp;|&nbsp; &#8595; = Crouch &nbsp;|&nbsp; AI takes over automatically</div>
+
+<script>
+'use strict';
+// ═══════════════════════════════════════════════════════════════════════════
+//  Antigravity Dino Game
+//
+//  Extended Python API (same as game.html + extra fields in GAME_STATE):
+//    window.stepGame(action, nFrames)  → GAME_STATE
+//    window.resetGame()                → GAME_STATE
+//    window.setAIHUD(info)
+//
+//  action: 0=nothing | 1=flip_gravity | 2=crouch
+//
+//  Extra GAME_STATE fields:
+//    gravityDir     : +1 (normal) or -1 (inverted / ceiling running)
+//    timeSinceFlip  : frames since last gravity flip (capped at 300)
+//    dinoOnGround   : true if touching floor, false if on ceiling
+// ═══════════════════════════════════════════════════════════════════════════
+
+const W=1200, H=340;
+const cvs=document.getElementById('c');
+cvs.width=W; cvs.height=H;
+const ctx=cvs.getContext('2d');
+
+const FLOOR   = 280;    // y of floor surface
+const CEILING = 50;     // y of ceiling surface
+const DINO_X  = 80;
+const GRAVITY_STR = 0.85;
+const JUMP_VY     = 16;   // magnitude — direction determined by gravityDir
+const INIT_SPD    = 6;
+const MAX_SPD     = 22;
+
+// Colour palette — dark sci-fi theme
+const COL = {
+  bg     : '#0d0d1a',
+  floor  : '#7c3aed',
+  ceil   : '#06b6d4',
+  dino   : '#e879f9',
+  obs    : '#f97316',
+  cloud  : '#1e1e3a',
+  text   : '#e2e8f0',
+};
+
+// HUD
+const hud     = document.getElementById('hud');
+const hAction = document.getElementById('h-action');
+const hGrav   = document.getElementById('h-grav');
+const hEps    = document.getElementById('h-eps');
+const hEp     = document.getElementById('h-ep');
+const hSc     = document.getElementById('h-sc');
+const ACT_LBL = ['⬤ Idle','↕ FlipGrav','⬇ Crouch'];
+
+window.setAIHUD = function(info={}) {
+  hud.classList.add('on');
+  if (info.action  !== undefined) hAction.textContent = 'Action   : '+(ACT_LBL[info.action]||'—');
+  if (info.epsilon !== undefined) hEps.textContent    = 'Epsilon  : '+info.epsilon.toFixed(4);
+  if (info.episode !== undefined) hEp.textContent     = 'Episode  : '+info.episode;
+  if (info.score   !== undefined) hSc.textContent     = 'Score    : '+info.score;
+  if (window.GAME_STATE) {
+    const gd = window.GAME_STATE.gravityDir;
+    hGrav.textContent = 'Gravity  : '+(gd===1 ? '↓ Normal' : '↑ Inverted');
+  }
+};
+
+// ═══════════════════════════════════════════════════════════════════════════
+// DINOSAUR (supports both floor and ceiling)
+// ═══════════════════════════════════════════════════════════════════════════
+class Dino {
+  constructor() { this.reset(); }
+
+  reset() {
+    this.y          = FLOOR;     // foot contact point
+    this.vy         = 0;
+    this.gravDir    = 1;         // +1 = pulled down, -1 = pulled up
+    this.onSurface  = true;
+    this.crouching  = false;
+    this.dead       = false;
+    this.legFrame   = 0; this.legTick = 0;
+    this.flipCooldown = 0;
+  }
+
+  // Contact point: FLOOR when gravDir=+1, CEILING when gravDir=-1
+  get contactY() { return this.gravDir === 1 ? FLOOR : CEILING; }
+  get flipped()  { return this.gravDir === -1; }
+
+  // Hitbox
+  get rect() {
+    const h = this.crouching ? 22 : 40;
+    const w = this.crouching ? 48 : 34;
+    if (!this.flipped) return { x:DINO_X+8, y:this.y-h, w, h };
+    else               return { x:DINO_X+8, y:this.y,   w, h };
+  }
+
+  /** Flip gravity direction */
+  flipGravity() {
+    if (this.flipCooldown > 0 || this.dead) return;
+    this.gravDir *= -1;
+    this.vy       = 0;
+    this.flipCooldown = 20;
+  }
+
+  startCrouch() { if (!this.dead) this.crouching = true; }
+  endCrouch()   { this.crouching = false; }
+
+  update() {
+    if (this.dead) return;
+    this.legTick++;
+    if (this.legTick >= 6) { this.legFrame ^= 1; this.legTick = 0; }
+    if (this.flipCooldown > 0) this.flipCooldown--;
+
+    // Physics: gravity pulls toward contact surface
+    this.vy += GRAVITY_STR * this.gravDir;
+    this.y  += this.vy;
+
+    // Land on floor
+    if (this.gravDir === 1 && this.y >= FLOOR) {
+      this.y = FLOOR; this.vy = 0; this.onSurface = true;
+    }
+    // Land on ceiling
+    else if (this.gravDir === -1 && this.y <= CEILING) {
+      this.y = CEILING; this.vy = 0; this.onSurface = true;
+    }
+    else {
+      this.onSurface = false;
+    }
+  }
+
+  draw() {
+    ctx.save();
+    const x = DINO_X, y = this.y;
+    ctx.fillStyle = COL.dino;
+
+    if (!this.flipped) {
+      // Normal orientation (same as original game)
+      if (this.crouching) {
+        ctx.fillRect(x+6,  y-30, 50, 20);
+        ctx.fillRect(x+32, y-40, 28, 22);
+        ctx.fillStyle = COL.bg;
+        ctx.fillRect(x+50, y-38,  6,  6);
+        ctx.fillStyle = COL.dino;
+        ctx.fillRect(x,    y-26, 14,  7);
+        if (this.legFrame===0) {
+          ctx.fillRect(x+12,y-12,10,12); ctx.fillRect(x+30,y-8,10,8);
+        } else {
+          ctx.fillRect(x+12,y-8, 10,8);  ctx.fillRect(x+30,y-12,10,12);
+        }
+      } else {
+        ctx.fillRect(x+10, y-36, 28, 24);
+        ctx.fillRect(x+24, y-48, 28, 24);
+        ctx.fillStyle = COL.bg;
+        ctx.fillRect(x+40, y-46,  6,  6);
+        ctx.fillStyle = COL.dino;
+        ctx.fillRect(x,    y-30, 18,  8);
+        ctx.fillRect(x-4,  y-24, 14,  5);
+        ctx.fillRect(x+26, y-26, 10,  5);
+        if (this.legFrame===0) {
+          ctx.fillRect(x+14,y-14,10,14); ctx.fillRect(x+28,y-8,10,8);
+        } else {
+          ctx.fillRect(x+14,y-8, 10, 8); ctx.fillRect(x+28,y-14,10,14);
+        }
+      }
+    } else {
+      // Flipped (upside-down on ceiling) — mirror vertically
+      ctx.translate(x + 36, y);
+      ctx.scale(1, -1);
+      ctx.translate(-x - 36, -y);
+      ctx.fillStyle = COL.dino;
+      if (this.crouching) {
+        ctx.fillRect(x+6,  y-30, 50, 20);
+        ctx.fillRect(x+32, y-40, 28, 22);
+        ctx.fillStyle = COL.bg;
+        ctx.fillRect(x+50, y-38,  6,  6);
+        ctx.fillStyle = COL.dino;
+        ctx.fillRect(x,    y-26, 14,  7);
+        if (this.legFrame===0) {
+          ctx.fillRect(x+12,y-12,10,12); ctx.fillRect(x+30,y-8,10,8);
+        } else {
+          ctx.fillRect(x+12,y-8, 10,8);  ctx.fillRect(x+30,y-12,10,12);
+        }
+      } else {
+        ctx.fillRect(x+10, y-36, 28, 24);
+        ctx.fillRect(x+24, y-48, 28, 24);
+        ctx.fillStyle = COL.bg;
+        ctx.fillRect(x+40, y-46,  6,  6);
+        ctx.fillStyle = COL.dino;
+        ctx.fillRect(x,    y-30, 18,  8);
+        ctx.fillRect(x-4,  y-24, 14,  5);
+        ctx.fillRect(x+26, y-26, 10,  5);
+        if (this.legFrame===0) {
+          ctx.fillRect(x+14,y-14,10,14); ctx.fillRect(x+28,y-8,10,8);
+        } else {
+          ctx.fillRect(x+14,y-8, 10, 8); ctx.fillRect(x+28,y-14,10,14);
+        }
+      }
+    }
+    ctx.restore();
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// OBSTACLE (appears on either floor or ceiling)
+// ═══════════════════════════════════════════════════════════════════════════
+class AntiCactus {
+  constructor(x, onCeiling) {
+    this.x         = x;
+    this.type      = 'cactus';
+    this.onCeiling = onCeiling;
+    this.birdHeight = 0;
+    const hs = [35, 50, 65];
+    this.h  = hs[Math.floor(Math.random()*hs.length)];
+    this.w  = 20;
+    // y is the tip of the cactus (away from surface)
+    this.y  = onCeiling ? CEILING + this.h : FLOOR - this.h;
+  }
+
+  get rect() {
+    return this.onCeiling
+      ? { x:this.x+3, y:CEILING,         w:this.w-6, h:this.h }
+      : { x:this.x+3, y:FLOOR-this.h,    w:this.w-6, h:this.h };
+  }
+
+  update(spd) { this.x -= spd; }
+
+  draw() {
+    ctx.fillStyle = COL.obs;
+    const tx = this.x + (this.w-8)/2;
+    if (!this.onCeiling) {
+      ctx.fillRect(tx, FLOOR-this.h, 8, this.h);
+      // arm
+      if (this.h >= 50) {
+        ctx.fillRect(this.x, FLOOR-Math.floor(this.h*0.6), (this.w-8)/2, 6);
+        ctx.fillRect(this.x, FLOOR-Math.floor(this.h*0.6)-12, 7, 12);
+      }
+    } else {
+      ctx.fillRect(tx, CEILING, 8, this.h);
+      if (this.h >= 50) {
+        ctx.fillRect(this.x, CEILING+Math.floor(this.h*0.6), (this.w-8)/2, 6);
+        ctx.fillRect(this.x, CEILING+Math.floor(this.h*0.6), 7, 12);
+      }
+    }
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// GAME
+// ═══════════════════════════════════════════════════════════════════════════
+class AntiGame {
+  constructor() { this.hiScore=0; this._init(); }
+
+  _init() {
+    this.dino       = new Dino();
+    this.obstacles  = [];
+    this.score      = 0;
+    this.speed      = INIT_SPD;
+    this.frame      = 0;
+    this.nextIn     = 100;
+    this.gameOver   = false;
+    this.running    = false;
+    this.cleared    = false;
+    this.crouchHeld = false;
+    this.timeSinceFlip = 0;
+    this._refreshState();
+  }
+
+  _spawn() {
+    // Spawn on floor or ceiling randomly, favouring current gravity
+    const ceilingChance = this.dino.gravDir === -1 ? 0.6 : 0.4;
+    const onCeiling = Math.random() < ceilingChance;
+    this.obstacles.push(new AntiCactus(W+60, onCeiling));
+    const lo = Math.max(250, 650-this.speed*18);
+    const hi = Math.max(380, 1200-this.speed*30);
+    this.nextIn = lo + Math.random()*(hi-lo);
+  }
+
+  _hit() {
+    const d = this.dino.rect;
+    for (const o of this.obstacles) {
+      const r = o.rect;
+      if (d.x<r.x+r.w && d.x+d.w>r.x && d.y<r.y+r.h && d.y+d.h>r.y) return true;
+    }
+    return false;
+  }
+
+  _applyAction(a) {
+    if (a===1) { this.crouchHeld=false; this.dino.endCrouch(); this.dino.flipGravity(); }
+    else if (a===2) { this.crouchHeld=true; this.dino.startCrouch(); }
+    else { if(this.crouchHeld){this.crouchHeld=false; this.dino.endCrouch();} }
+  }
+
+  _tick(action) {
+    if (!this.running || this.gameOver) return;
+    this._applyAction(action);
+    this.frame++;
+    this.timeSinceFlip = Math.min(300, this.timeSinceFlip+1);
+    this.score += 0.1;
+    this.speed  = Math.min(MAX_SPD, INIT_SPD + this.frame*0.002);
+
+    this.nextIn -= this.speed;
+    if (this.nextIn <= 0) this._spawn();
+
+    this.dino.update();
+
+    for (const o of this.obstacles) {
+      const wasBehind = o.x+o.w < DINO_X;
+      o.update(this.speed);
+      if (!wasBehind && o.x+o.w < DINO_X) this.cleared = true;
+    }
+    this.obstacles = this.obstacles.filter(o => o.x+o.w > -80);
+
+    if (this._hit()) {
+      this.gameOver=true; this.running=false; this.dino.dead=true;
+      if (this.score > this.hiScore) this.hiScore = this.score;
+    }
+    this._refreshState();
+  }
+
+  _refreshState() {
+    let nearest=null, minDist=W+200;
+    for (const o of this.obstacles) {
+      const d = o.x - (DINO_X+44);
+      if (d>-20 && d<minDist) { minDist=d; nearest=o; }
+    }
+    window.GAME_STATE = {
+      running        : this.running,
+      gameOver       : this.gameOver,
+      score          : this.score|0,
+      speed          : this.speed,
+      dinoY          : this.dino.y,
+      isJumping      : !this.dino.onSurface,
+      isCrouching    : this.dino.crouching,
+      clearedObstacle: this.cleared,
+      distToNext     : nearest ? Math.max(0,minDist) : W,
+      nextWidth      : nearest ? nearest.w : 0,
+      nextHeight     : nearest ? nearest.h : 0,
+      nextType       : 0,
+      nextBirdHeight : 0,
+      // Extended fields for antigravity
+      gravityDir     : this.dino.gravDir,
+      timeSinceFlip  : this.timeSinceFlip,
+      dinoOnGround   : this.dino.onSurface,
+      nextOnCeiling  : nearest ? (nearest.onCeiling ? 1 : 0) : 0,
+      groundY        : FLOOR,
+      canvasWidth    : W,
+    };
+  }
+
+  _render() {
+    ctx.fillStyle = COL.bg; ctx.fillRect(0,0,W,H);
+
+    // Stars
+    ctx.fillStyle='rgba(255,255,255,0.25)';
+    for(let i=0;i<40;i++){
+      const sx=((i*137+this.frame*0.3)%W);
+      const sy=((i*91)%(H-60))+30;
+      ctx.fillRect(sx,sy,1,1);
+    }
+
+    // Floor & Ceiling
+    ctx.fillStyle = COL.floor;
+    ctx.fillRect(0, FLOOR+2, W, 4);
+    // floor texture
+    for(let gx=(this.frame*2)%80;gx<W;gx+=80){
+      ctx.fillRect(gx, FLOOR+2, 3, 2);
+    }
+
+    ctx.fillStyle = COL.ceil;
+    ctx.fillRect(0, CEILING-4, W, 4);
+    for(let gx=(this.frame*2)%80;gx<W;gx+=80){
+      ctx.fillRect(gx, CEILING-4, 3, 2);
+    }
+
+    // Gravity direction indicator
+    ctx.fillStyle = this.dino.gravDir===1 ? COL.floor : COL.ceil;
+    ctx.font='bold 12px monospace';
+    ctx.textAlign='left';
+    ctx.fillText(this.dino.gravDir===1 ? '↓ GRAVITY: NORMAL' : '↑ GRAVITY: INVERTED', 20, 22);
+
+    // Obstacles
+    for (const o of this.obstacles) o.draw();
+
+    // Dino
+    this.dino.draw();
+
+    // Score
+    ctx.fillStyle = COL.text;
+    ctx.font='bold 18px "Courier New",monospace';
+    ctx.textAlign='right';
+    ctx.fillText('HI '+String(this.hiScore|0).padStart(5,'0')+'  '+String(this.score|0).padStart(5,'0'), W-20, 30);
+    ctx.textAlign='left';
+
+    if (!this.running && !this.gameOver) {
+      ctx.fillStyle=COL.text;
+      ctx.font='bold 20px "Courier New",monospace';
+      ctx.textAlign='center';
+      ctx.fillText('ANTIGRAVITY MODE', W/2, H/2-10);
+      ctx.font='13px "Courier New",monospace';
+      ctx.fillText('SPACE to flip gravity  |  AI takes over automatically', W/2, H/2+18);
+      ctx.textAlign='left';
+    }
+    if (this.gameOver) {
+      ctx.fillStyle=COL.text;
+      ctx.font='bold 22px "Courier New",monospace';
+      ctx.textAlign='center';
+      ctx.fillText('GAME  OVER', W/2, H/2-18);
+      ctx.font='14px "Courier New",monospace';
+      ctx.fillText('PRESS SPACE TO PLAY AGAIN', W/2, H/2+14);
+      ctx.textAlign='left';
+    }
+  }
+
+  step(action, nFrames) {
+    this.cleared=false;
+    nFrames=nFrames||4;
+    for(let i=0;i<nFrames;i++){
+      this._tick(i===0?action:0);
+      if(this.gameOver) break;
+    }
+    this._render();
+    return window.GAME_STATE;
+  }
+
+  reset() {
+    const hi=this.hiScore;
+    this._init();
+    this.hiScore=hi; this.running=true;
+    this._refreshState(); this._render();
+    return window.GAME_STATE;
+  }
+}
+
+const game = new AntiGame();
+window.stepGame  = (a,n) => { hud.classList.add('on'); return game.step(a,n||4); };
+window.resetGame = ()    => { hud.classList.add('on'); return game.reset(); };
+
+// Human controls
+document.addEventListener('keydown', e => {
+  if (e.code==='Space'||e.code==='ArrowUp') {
+    e.preventDefault();
+    if (game.gameOver) { game.reset(); return; }
+    if (!game.running) { game.running=true; game._render(); return; }
+    game._applyAction(1);
+  }
+  if (e.code==='ArrowDown') { e.preventDefault(); game._applyAction(2); }
+});
+document.addEventListener('keyup', e => {
+  if (e.code==='ArrowDown') game._applyAction(0);
+});
+
+game._render();
+</script>
+</body>
+</html>

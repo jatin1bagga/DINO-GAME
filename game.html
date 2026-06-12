@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Chrome Dino — AI Learning Mode</title>
+  <style>
+    * { margin:0; padding:0; box-sizing:border-box; }
+    body {
+      background:#f7f7f7;
+      display:flex; flex-direction:column;
+      align-items:center; justify-content:center;
+      min-height:100vh;
+      font-family:'Courier New',monospace;
+    }
+    #wrapper { position:relative; }
+    canvas { display:block; image-rendering:pixelated; }
+    /* AI Info Panel — shown when AI is in control */
+    #hud {
+      position:absolute; top:8px; left:8px;
+      background:rgba(20,20,40,0.82);
+      color:#00ff99; font-size:11px; line-height:1.7;
+      padding:7px 12px; border-radius:5px;
+      min-width:190px; display:none;
+    }
+    #hud.on { display:block; }
+    #hint { margin-top:10px; color:#888; font-size:12px; text-align:center; }
+  </style>
+</head>
+<body>
+<div id="wrapper">
+  <canvas id="c"></canvas>
+  <div id="hud">
+    <div style="color:#fff;margin-bottom:4px">&#129302; AI Controller</div>
+    <div id="h-action">Action  : —</div>
+    <div id="h-eps">Epsilon : —</div>
+    <div id="h-ep">Episode : —</div>
+    <div id="h-sc">Score   : —</div>
+    <div id="h-sp">Speed   : —</div>
+    <div id="h-dist">Dist    : —</div>
+  </div>
+</div>
+<div id="hint">SPACE / &#8593; = Jump &nbsp;|&nbsp; &#8595; = Crouch &nbsp;|&nbsp; AI takes over automatically</div>
+
+<script>
+'use strict';
+// ═══════════════════════════════════════════════════════════════════════════
+//  Chrome Dino Game — Faithful Replica
+//
+//  Python (Selenium) API:
+//    window.stepGame(action, nFrames)  → returns GAME_STATE object
+//    window.resetGame()                → resets episode, returns GAME_STATE
+//    window.setAIHUD({action, epsilon, episode, score})  → updates HUD
+//    window.GAME_STATE                 → read current state at any time
+//
+//  action: 0 = do nothing | 1 = jump | 2 = crouch
+// ═══════════════════════════════════════════════════════════════════════════
+
+// ─── Canvas ──────────────────────────────────────────────────────────────
+const W = 1200, H = 300;
+const cvs = document.getElementById('c');
+cvs.width = W; cvs.height = H;
+const ctx = cvs.getContext('2d');
+
+// ─── Constants ───────────────────────────────────────────────────────────
+const GROUND    = 246;   // y of dino's feet when standing on ground
+const INIT_SPD  = 6;
+const MAX_SPD   = 22;
+const GRAVITY   = 0.85;
+const JUMP_VY   = -16;
+const DINO_X    = 80;
+
+// ─── Night mode ──────────────────────────────────────────────────────────
+let night = false;
+const DAY  = { bg:'#f7f7f7', fg:'#535353', cl:'#c8c8c8', gd:'#aaaaaa' };
+const NGT  = { bg:'#1a1a2e', fg:'#c8c8c8', cl:'#3a3a5c', gd:'#3a3a5c' };
+const pal  = () => night ? NGT : DAY;
+
+// ─── HUD ─────────────────────────────────────────────────────────────────
+const hud = document.getElementById('hud');
+const hAction = document.getElementById('h-action');
+const hEps    = document.getElementById('h-eps');
+const hEp     = document.getElementById('h-ep');
+const hSc     = document.getElementById('h-sc');
+const hSp     = document.getElementById('h-sp');
+const hDist   = document.getElementById('h-dist');
+const ACT_LBL = ['⬤ Idle','⬆ Jump','⬇ Crouch'];
+
+window.setAIHUD = function(info={}) {
+  hud.classList.add('on');
+  if (info.action  !== undefined) hAction.textContent = 'Action  : '+(ACT_LBL[info.action]||'—');
+  if (info.epsilon !== undefined) hEps.textContent    = 'Epsilon : '+info.epsilon.toFixed(4);
+  if (info.episode !== undefined) hEp.textContent     = 'Episode : '+info.episode;
+  if (info.score   !== undefined) hSc.textContent     = 'Score   : '+info.score;
+  if (window.GAME_STATE) {
+    hSp.textContent   = 'Speed   : '+window.GAME_STATE.speed.toFixed(1);
+    hDist.textContent = 'Dist    : '+(window.GAME_STATE.distToNext|0);
+  }
+};
+
+// ═══════════════════════════════════════════════════════════════════════════
+// DINOSAUR
+// ═══════════════════════════════════════════════════════════════════════════
+class Dino {
+  constructor() { this.reset(); }
+
+  reset() {
+    this.y         = GROUND;
+    this.vy        = 0;
+    this.jumping   = false;
+    this.crouching = false;
+    this.dead      = false;
+    this.legFrame  = 0;
+    this.legTick   = 0;
+  }
+
+  // Tight hitbox (shrunk inward 5px on each side for fairness)
+  get rect() {
+    return this.crouching
+      ? { x: DINO_X+8,  y: this.y-26, w: 46, h: 22 }
+      : { x: DINO_X+8,  y: this.y-44, w: 32, h: 38 };
+  }
+
+  jump() {
+    if (!this.jumping && !this.crouching && !this.dead) {
+      this.vy = JUMP_VY; this.jumping = true;
+    }
+  }
+  startCrouch() { if (!this.jumping && !this.dead) this.crouching = true; }
+  endCrouch()   { this.crouching = false; }
+
+  update() {
+    if (this.dead) return;
+    this.legTick++;
+    if (this.legTick >= 6) { this.legFrame ^= 1; this.legTick = 0; }
+    if (this.jumping) {
+      this.vy += GRAVITY;
+      this.y  += this.vy;
+      if (this.y >= GROUND) { this.y = GROUND; this.vy = 0; this.jumping = false; }
+    }
+  }
+
+  draw() {
+    const p = pal(); ctx.fillStyle = p.fg;
+    const x = DINO_X, y = this.y;
+    if (this.crouching) {
+      // Long low body
+      ctx.fillRect(x+6,  y-30, 50, 20);
+      ctx.fillRect(x+32, y-40, 28, 22);       // head
+      ctx.fillStyle = p.bg;
+      ctx.fillRect(x+50, y-38,  6,  6);       // eye
+      ctx.fillStyle = p.fg;
+      ctx.fillRect(x,    y-26, 14,  7);       // tail
+      // animated legs
+      if (this.legFrame===0) {
+        ctx.fillRect(x+12, y-12, 10, 12); ctx.fillRect(x+30, y-8, 10, 8);
+      } else {
+        ctx.fillRect(x+12, y-8,  10,  8); ctx.fillRect(x+30, y-12, 10, 12);
+      }
+    } else {
+      // Standing / jumping body
+      ctx.fillRect(x+10, y-36, 28, 24);       // torso
+      ctx.fillRect(x+24, y-48, 28, 24);       // head
+      ctx.fillStyle = p.bg;
+      ctx.fillRect(x+40, y-46,  6,  6);       // eye
+      ctx.fillStyle = p.fg;
+      ctx.fillRect(x,    y-30, 18,  8);       // tail
+      ctx.fillRect(x-4,  y-24, 14,  5);
+      ctx.fillRect(x+26, y-26, 10,  5);       // arm
+      if (!this.jumping) {
+        if (this.legFrame===0) {
+          ctx.fillRect(x+14, y-14, 10, 14); ctx.fillRect(x+28, y-8, 10, 8);
+        } else {
+          ctx.fillRect(x+14, y-8,  10,  8); ctx.fillRect(x+28, y-14, 10, 14);
+        }
+      } else {
+        ctx.fillRect(x+14, y-12, 10, 12); ctx.fillRect(x+28, y-6, 10, 6);
+      }
+    }
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// CACTUS
+// ═══════════════════════════════════════════════════════════════════════════
+class Cactus {
+  constructor(x) {
+    this.type = 'cactus';
+    this.x    = x;
+    // 5 variants: small, medium, double, triple, tall
+    const VS = [
+      {w:17,h:35,n:1}, {w:25,h:50,n:1},
+      {w:49,h:50,n:2}, {w:73,h:50,n:3},
+      {w:17,h:70,n:1}
+    ];
+    const v = VS[Math.floor(Math.random()*VS.length)];
+    this.w = v.w; this.h = v.h; this.n = v.n;
+    this.birdHeight = 0;
+  }
+
+  get rect() {
+    return { x:this.x+3, y:GROUND-this.h+4, w:this.w-6, h:this.h-4 };
+  }
+
+  update(spd) { this.x -= spd; }
+
+  draw() {
+    const p = pal(); ctx.fillStyle = p.fg;
+    const tw = Math.max(7, Math.floor(this.w*0.28));
+    const tx = this.x + Math.floor((this.w-tw)/2);
+
+    // Main trunk
+    ctx.fillRect(tx, GROUND-this.h, tw, this.h);
+
+    // Arms (for variants with arms)
+    if (this.n >= 1 && this.w > 17) {
+      const ah = Math.floor(this.h*0.45);
+      const aw = Math.floor((this.w-tw)/2.2);
+      ctx.fillRect(this.x,          GROUND-ah-12, aw, 7);
+      ctx.fillRect(this.x,          GROUND-ah-12,  8, 14);
+      ctx.fillRect(tx+tw,           GROUND-ah-10, aw, 7);
+      ctx.fillRect(tx+tw+aw-8,      GROUND-ah-10,  8, 12);
+    }
+    // Extra cactus bodies
+    if (this.n >= 2) ctx.fillRect(this.x+26, GROUND-42, 12, 42);
+    if (this.n >= 3) {
+      ctx.fillRect(this.x+27, GROUND-44, 12, 44);
+      ctx.fillRect(this.x+53, GROUND-38, 12, 38);
+    }
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// BIRD (Pterodactyl)
+// ═══════════════════════════════════════════════════════════════════════════
+class Bird {
+  constructor(x, heightAboveGround) {
+    this.type        = 'bird';
+    this.x           = x;
+    this.birdHeight  = heightAboveGround;
+    this.y           = GROUND - heightAboveGround;   // vertical center
+    this.w = 46; this.h = 30;
+    this.flapFrame = 0; this.flapTick = 0;
+  }
+
+  get rect() {
+    return { x:this.x+5, y:this.y-12, w:this.w-10, h:18 };
+  }
+
+  update(spd) {
+    this.x -= spd;
+    if (++this.flapTick >= 12) { this.flapFrame ^= 1; this.flapTick = 0; }
+  }
+
+  draw() {
+    const p = pal(); ctx.fillStyle = p.fg;
+    const x=this.x, y=this.y;
+    ctx.fillRect(x+6,  y-8,  24, 14);   // body
+    ctx.fillRect(x+30, y-4,  10,  6);   // beak
+    ctx.fillStyle = p.bg;
+    ctx.fillRect(x+22, y-6,   4,  4);   // eye
+    ctx.fillStyle = p.fg;
+    ctx.fillRect(x,    y-4,   8,  6);   // tail
+    // wings flap
+    if (this.flapFrame===0) ctx.fillRect(x+2, y-20, 32, 10);
+    else                    ctx.fillRect(x+2, y+4,  32, 10);
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// CLOUD
+// ═══════════════════════════════════════════════════════════════════════════
+class Cloud {
+  constructor(x,y) { this.x=x; this.y=y; }
+  update(spd) { this.x -= spd*0.25; }
+  draw() {
+    ctx.fillStyle = pal().cl;
+    ctx.fillRect(this.x,    this.y,    90, 12);
+    ctx.fillRect(this.x+8,  this.y-12, 30, 12);
+    ctx.fillRect(this.x+48, this.y-8,  28,  8);
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// GAME
+// ═══════════════════════════════════════════════════════════════════════════
+class Game {
+  constructor() {
+    this.hiScore = 0;
+    this._init();
+  }
+
+  _init() {
+    this.dino          = new Dino();
+    this.obstacles     = [];
+    this.clouds        = [new Cloud(300,55), new Cloud(700,40), new Cloud(1000,65)];
+    this.score         = 0;
+    this.speed         = INIT_SPD;
+    this.frame         = 0;
+    this.nextIn        = 80;          // frames until next obstacle
+    this.gameOver      = false;
+    this.running       = false;
+    this.cleared       = false;       // obstacle cleared this step?
+    this.crouchHeld    = false;
+    this.aiMode        = false;
+    night              = false;
+    this._refreshState();
+  }
+
+  // ── Obstacle spawning ────────────────────────────────────────
+  _spawn() {
+    const birdOk = this.speed > 9 && Math.random() < 0.3;
+    if (birdOk) {
+      const hs = [20, 85, 150];
+      this.obstacles.push(new Bird(W+60, hs[Math.floor(Math.random()*hs.length)]));
+    } else {
+      this.obstacles.push(new Cactus(W+60));
+    }
+    const lo = Math.max(260, 700 - this.speed*18);
+    const hi = Math.max(400, 1300 - this.speed*30);
+    this.nextIn = lo + Math.random()*(hi-lo);
+  }
+
+  // ── Collision detection (AABB) ───────────────────────────────
+  _hit() {
+    const d = this.dino.rect;
+    for (const o of this.obstacles) {
+      const r = o.rect;
+      if (d.x < r.x+r.w && d.x+d.w > r.x && d.y < r.y+r.h && d.y+d.h > r.y) return true;
+    }
+    return false;
+  }
+
+  // ── Apply action ─────────────────────────────────────────────
+  _applyAction(a) {
+    if (a === 1) {
+      this.crouchHeld = false;
+      this.dino.endCrouch();
+      this.dino.jump();
+    } else if (a === 2) {
+      this.crouchHeld = true;
+      this.dino.startCrouch();
+    } else {
+      if (this.crouchHeld) { this.crouchHeld = false; this.dino.endCrouch(); }
+    }
+  }
+
+  // ── Single frame tick ────────────────────────────────────────
+  _tick(action) {
+    if (!this.running || this.gameOver) return;
+
+    this._applyAction(action);
+
+    this.frame++;
+    this.score  += 0.1;
+    this.speed   = Math.min(MAX_SPD, INIT_SPD + this.frame * 0.002);
+    if (this.frame % 700 === 0) night = !night;   // day/night toggle
+
+    // Obstacle timer
+    this.nextIn -= this.speed;
+    if (this.nextIn <= 0) this._spawn();
+
+    // Update dino
+    this.dino.update();
+
+    // Update obstacles, detect clear events
+    const dinoRight = DINO_X + (this.dino.crouching ? 59 : 44);
+    for (const o of this.obstacles) {
+      const wasBehind = o.x + o.w < DINO_X;
+      o.update(this.speed);
+      if (!wasBehind && o.x + o.w < DINO_X) this.cleared = true;
+    }
+    this.obstacles = this.obstacles.filter(o => o.x + o.w > -80);
+
+    // Clouds
+    for (const c of this.clouds) c.update(this.speed);
+    this.clouds = this.clouds.filter(c => c.x + c.w > -100);
+    if (this.clouds.length < 3 && Math.random() < 0.008)
+      this.clouds.push(new Cloud(W+50, 30+Math.random()*70));
+
+    // Collision?
+    if (this._hit()) {
+      this.gameOver = true;
+      this.running  = false;
+      this.dino.dead = true;
+      if (this.score > this.hiScore) this.hiScore = this.score;
+    }
+
+    this._refreshState();
+  }
+
+  // ── Export state to window.GAME_STATE ────────────────────────
+  _refreshState() {
+    const dinoRight = DINO_X + (this.dino.crouching ? 59 : 44);
+    let nearest = null, minDist = W + 200;
+    for (const o of this.obstacles) {
+      const d = o.x - dinoRight;
+      if (d > -20 && d < minDist) { minDist = d; nearest = o; }
+    }
+
+    window.GAME_STATE = {
+      running         : this.running,
+      gameOver        : this.gameOver,
+      score           : Math.floor(this.score),
+      speed           : this.speed,
+      dinoY           : this.dino.y,
+      isJumping       : this.dino.jumping,
+      isCrouching     : this.dino.crouching,
+      clearedObstacle : this.cleared,
+      distToNext      : nearest ? Math.max(0, minDist) : W,
+      nextWidth       : nearest ? nearest.w            : 0,
+      nextHeight      : nearest ? nearest.h            : 0,
+      nextType        : nearest ? (nearest.type==='bird' ? 1 : 0) : 0,
+      nextBirdHeight  : (nearest && nearest.type==='bird') ? nearest.birdHeight : 0,
+      groundY         : GROUND,
+      canvasWidth     : W,
+    };
+  }
+
+  // ── Render one frame ─────────────────────────────────────────
+  _render() {
+    const p = pal();
+    ctx.fillStyle = p.bg; ctx.fillRect(0,0,W,H);
+
+    // Clouds
+    for (const c of this.clouds) c.draw();
+
+    // Ground
+    ctx.fillStyle = p.fg;
+    ctx.fillRect(0, GROUND+2, W, 3);
+    ctx.fillStyle = p.gd;
+    for (let gx=(this.frame*2)%80; gx<W; gx+=80) {
+      ctx.fillRect(gx,    GROUND+2, 3, 2);
+      ctx.fillRect(gx+40, GROUND+4, 2, 1);
+    }
+
+    // Obstacles
+    for (const o of this.obstacles) o.draw();
+
+    // Dino
+    this.dino.draw();
+
+    // Score
+    ctx.fillStyle = p.fg;
+    ctx.font = 'bold 18px "Courier New",monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(
+      'HI '+String(this.hiScore|0).padStart(5,'0')+'  '+String(this.score|0).padStart(5,'0'),
+      W-20, 30
+    );
+    ctx.textAlign = 'left';
+
+    // Start / Game Over overlays
+    if (!this.running && !this.gameOver) {
+      ctx.fillStyle = p.fg;
+      ctx.font = 'bold 20px "Courier New",monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('PRESS SPACE TO START', W/2, H/2-10);
+      ctx.font = '13px "Courier New",monospace';
+      ctx.fillText('or let the AI take over automatically', W/2, H/2+18);
+      ctx.textAlign = 'left';
+    }
+    if (this.gameOver) {
+      ctx.fillStyle = p.fg;
+      ctx.font = 'bold 22px "Courier New",monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('GAME  OVER', W/2, H/2-18);
+      ctx.font = '14px "Courier New",monospace';
+      ctx.fillText('PRESS SPACE TO PLAY AGAIN', W/2, H/2+14);
+      ctx.textAlign = 'left';
+    }
+  }
+
+  // ══════════ PUBLIC API (called by Python via Selenium) ════════
+
+  /**
+   * Advance the game by nFrames, applying action on the first frame only.
+   * Returns GAME_STATE object.
+   */
+  step(action, nFrames) {
+    this.cleared = false;
+    nFrames = nFrames || 4;
+    for (let i=0; i<nFrames; i++) {
+      this._tick(i===0 ? action : 0);
+      if (this.gameOver) break;
+    }
+    this._render();
+    return window.GAME_STATE;
+  }
+
+  /** Reset for a new episode. Returns GAME_STATE. */
+  reset() {
+    const hi = this.hiScore;
+    this._init();
+    this.hiScore  = hi;
+    this.running  = true;
+    this.aiMode   = true;
+    this._refreshState();
+    this._render();
+    return window.GAME_STATE;
+  }
+
+  /** Render loop for human play */
+  _humanLoop() {
+    if (!this.aiMode) {
+      this._tick(this._kb);
+      if (this._kb === 2 && !this._kbDown) this._kb = 0;
+      if (this._kb !== 2) this._kb = 0;
+    }
+    this._render();
+    requestAnimationFrame(() => this._humanLoop());
+  }
+}
+
+// ─── Instantiate ─────────────────────────────────────────────────────────
+const game = new Game();
+
+// ─── Expose Python-callable functions ────────────────────────────────────
+/**
+ * window.stepGame(action, nFrames)
+ * Main AI control function. Call repeatedly in a loop.
+ */
+window.stepGame = (action, nFrames) => {
+  game.aiMode = true;
+  hud.classList.add('on');
+  return game.step(action, nFrames||4);
+};
+
+/**
+ * window.resetGame()
+ * Start a fresh episode. Call at the beginning and after gameOver.
+ */
+window.resetGame = () => {
+  game.aiMode = true;
+  hud.classList.add('on');
+  return game.reset();
+};
+
+// ─── Keyboard (human play) ────────────────────────────────────────────────
+game._kb = 0; game._kbDown = false;
+document.addEventListener('keydown', e => {
+  if (e.code==='Space'||e.code==='ArrowUp') {
+    e.preventDefault();
+    if (game.aiMode) return;
+    if (game.gameOver)     { game.aiMode=false; game.reset(); game.aiMode=false; return; }
+    if (!game.running)     { game._init(); game.running=true; game._humanLoop(); return; }
+    game._kb = 1;
+  }
+  if (e.code==='ArrowDown') { e.preventDefault(); game._kb=2; game._kbDown=true; }
+});
+document.addEventListener('keyup', e => {
+  if (e.code==='ArrowDown') { game._kbDown=false; if(game._kb===2) game._kb=0; }
+});
+
+// Initial render
+game._render();
+</script>
+</body>
+</html>

@@ -1,0 +1,22 @@
+
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual Environment
+.venv/
+venv/
+env/
+ENV/
+
+# Model Checkpoints and Outputs
+models/checkpoints/
+logs/
+graphs/
+
+# OS/IDE files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

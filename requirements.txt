@@ -1,0 +1,14 @@
+# ─── Core AI / ML ────────────────────────────────────────────
+torch>=2.0.0
+numpy>=1.24.0
+
+# ─── Browser automation ───────────────────────────────────────
+selenium>=4.15.0
+webdriver-manager>=4.0.0      # auto-downloads correct ChromeDriver
+
+# ─── Visualisation ────────────────────────────────────────────
+matplotlib>=3.7.0
+
+# ─── Optional: CUDA support ───────────────────────────────────
+# If you have an NVIDIA GPU, replace the torch line above with:
+# torch>=2.0.0+cu118  --index-url https://download.pytorch.org/whl/cu118
