@@ -1,298 +1,232 @@
-# 🦕 AI Dinosaur Game — Self-Learning Agent (Deep Q-Learning)
+# <p align="center">🦕 Chrome Dino AI: Self-Learning Reinforcement Learning Agent</p>
 
-A Python project where an AI agent learns to play a faithful replica of the Chrome Dinosaur game from scratch using **Deep Q-Learning (DQN)** with PyTorch. The AI controls the game through Selenium by driving a local HTML replica that exposes game state via JavaScript.
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.9+-blue.svg?style=for-the-badge&logo=python&logoColor=white" alt="Python Version" />
+  <img src="https://img.shields.io/badge/PyTorch-%23EE4C2C.svg?style=for-the-badge&logo=PyTorch&logoColor=white" alt="PyTorch" />
+  <img src="https://img.shields.io/badge/Selenium-43B02A?style=for-the-badge&logo=Selenium&logoColor=white" alt="Selenium" />
+  <img src="https://img.shields.io/badge/Chrome-4285F4?style=for-the-badge&logo=Google-Chrome&logoColor=white" alt="Chrome Browser" />
+  <img src="https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge" alt="License" />
+</p>
 
----
-
-## How It Works
-
-```
-Chrome Browser (game.html)          Python (DQN Agent)
-─────────────────────────           ──────────────────
-  window.resetGame()         ←──     env.reset()
-  window.stepGame(action, n) ←──     env.step(action)
-  window.GAME_STATE          ──→     state vector (8 floats)
-                                     ↓
-                                  DQN Neural Net
-                                     ↓
-                                  Q(s,0), Q(s,1), Q(s,2)
-                                     ↓
-                                  argmax → action
-```
-
-The agent learns through **Double DQN** with:
-- **Experience Replay** (50k buffer) — breaks correlation between samples
-- **Target Network** — stabilises training targets
-- **Dueling Architecture** — separates state value from action advantage
-- **Epsilon-greedy** exploration that decays from 1.0 → 0.01
+<p align="center">
+  <b>A state-of-the-art Dueling Double Deep Q-Network (Double Dueling DQN) agent that learns to master the classic Chrome Dinosaur game from scratch. Powered by PyTorch and bridged to Chrome via Selenium.</b>
+</p>
 
 ---
 
-## Project Structure
+## 🚀 Key Features
 
+*   🧠 **Advanced RL Architecture**: Implements **Dueling Double DQN (DDQN)** with an **Experience Replay Buffer** (50k transition limit) and target network synchronization.
+*   🌐 **Direct Browser Interaction**: Employs **Selenium WebDriver** to drive a local HTML5 Canvas replica, extracting precise real-time game physics states directly via JavaScript.
+*   🌀 **Antigravity Mode**: A mind-bending variant where the Dino flips gravity between floor and ceiling, featuring specialized reward shaping and an expanded state space.
+*   📈 **Live Visualization**: Plots real-time training progress, moving average scores, and epsilon decay curves using Matplotlib.
+*   🎮 **Interactive Human Play**: Includes a play-along CLI option to let humans test their skills against the AI's high scores.
+
+---
+
+## ⚙️ How It Works (System Architecture)
+
+Rather than using slow, computationally expensive computer vision (CNNs) on raw screenshots, this project utilizes a high-frequency **state-feature bridge**. The JavaScript game engine tracks physical coordinates of the Dino and incoming obstacles, feeding them directly to the PyTorch neural network:
+
+```unicode
+  +-----------------------------------------------------------------------+
+  |                           PYTHON BACKEND                              |
+  |                                                                       |
+  |   +-------------------+    State Vector (8-10D)   +---------------+   |
+  |   |    DQN Agent      | <------------------------ |               |   |
+  |   |   (PyTorch NN)    |                           |  Selenium     |   |
+  |   +-------------------+                           |  Environment  |   |
+  |             |                                     |    Wrapper    |   |
+  |      Selects Action (A)                           |  (chrome_env) |   |
+  |             +-----------------------------------> |               |   |
+  +---------------------------------------------------|---------------+
+                                                      |
+                                                      |  window.stepGame(action)
+                                                      v  (via WebDriver execute_script)
+  +-----------------------------------------------------------------------+
+  |                           CHROME BROWSER                              |
+  |                                                                       |
+  |     +-----------------------------------------------------------+     |
+  |     |  HTML5 Canvas Game (game.html / antigravity.html)         |     |
+  |     +-----------------------------------------------------------+     |
+  +-----------------------------------------------------------------------+
 ```
+
+---
+
+## 📦 Project Structure
+
+```text
 DINO GAME/
-├── game.html                  ← Chrome Dino replica (open in browser)
-├── antigravity.html           ← Antigravity variant
-├── main.py                    ← Entry point (CLI)
-├── requirements.txt
-├── setup_venv.bat             ← Windows one-click setup
+├── game.html                  ← Standard Chrome Dino replica
+├── antigravity.html           ← Inverted gravity variant
+├── main.py                    ← Application entry point (CLI Router)
+├── requirements.txt           ← Project dependencies
+├── setup_venv.bat             ← One-click Windows setup script
 │
 ├── src/
 │   ├── env/
-│   │   └── chrome_env.py      ← Selenium ↔ game bridge
+│   │   └── chrome_env.py      ← Selenium environment wrapper
 │   ├── ai/
-│   │   ├── neural_network.py  ← DQN / DuelingDQN (PyTorch)
-│   │   ├── replay_buffer.py   ← Experience replay memory
-│   │   └── dqn_agent.py       ← Full DQN agent
+│   │   ├── neural_network.py  ← PyTorch Dueling DQN architectures
+│   │   ├── replay_buffer.py   ← Experience replay queue (deque)
+│   │   └── dqn_agent.py       ← Core agent decision & learning step logic
 │   ├── training/
-│   │   ├── trainer.py         ← Training loop + checkpointing
-│   │   └── plotter.py         ← Live + static performance graphs
+│   │   ├── trainer.py         ← Training loops & checkpoint manager
+│   │   └── plotter.py         ← Live & static graphing utility
 │   └── antigravity/
-│       └── antigravity_env.py ← Extended env for gravity-flip game
+│       └── antigravity_env.py ← Custom environment for gravity-flip mode
 │
 ├── models/
-│   ├── best_model.pth         ← Best model (auto-saved)
-│   ├── final_model.pth        ← Final model after training
+│   ├── best_model.pth         ← Saved checkpoint of highest score
+│   ├── final_model.pth        ← Model saved at completion
 │   └── checkpoints/           ← Periodic saves (every 50 episodes)
 ├── logs/
-│   └── training_stats.csv     ← Per-episode stats log
+│   └── training_stats.csv     ← CSV metrics tracker (Score, Loss, Epsilon)
 └── graphs/
-    └── performance.png        ← Training performance chart
+    └── performance.png        ← Saved static training progress chart
 ```
 
 ---
 
-## Setup
+## 🛠️ Quick Setup (Windows)
 
-### Requirements
-- **Python 3.9+**
-- **Google Chrome** (any recent version)
-- Internet connection (for the first run only — to download ChromeDriver automatically)
+Ensure you have **Python 3.9+** and **Google Chrome** installed.
 
-### Step 1 — Virtual Environment (Windows)
+### Option A: Automatic Setup (Recommended)
+Double-click `setup_venv.bat` to create a virtual environment, activate it, and install all dependencies automatically.
 
-**Option A — Double-click setup script:**
-```
-setup_venv.bat
-```
-
-**Option B — Manual:**
+### Option B: Manual Setup
 ```bash
-python -m venv venv
-venv\Scripts\activate
+# 1. Create virtual environment
+python -m venv .venv
+
+# 2. Activate virtual environment
+.venv\Scripts\activate
+
+# 3. Install packages
 pip install -r requirements.txt
 ```
 
-### Step 2 — Verify
-```bash
-python -c "import torch, selenium, matplotlib; print('All OK')"
-```
-
 ---
 
-## Running
+## 🎮 How to Play & Train
 
-### Train the AI (recommended first step)
+Always ensure your virtual environment is active (`.venv\Scripts\activate`) before running commands.
+
+### 1. Train the Agent
 ```bash
-# Activate venv first
-venv\Scripts\activate
-
-# Train with visible browser (watch it learn!)
+# Watch the Dino learn in real-time
 python main.py train
 
-# Train faster without browser window
+# Run headless (much faster training, no browser window)
 python main.py train --headless
 
-# Train for more episodes
-python main.py train --episodes 5000
+# Train for a specific duration
+python main.py train --episodes 3000
 
-# Resume from a saved checkpoint
-python main.py train --resume models/best_model.pth
+# Resume training from a previous checkpoint
+python main.py train --resume models/checkpoints/ep_01000.pth
 ```
 
-### Watch the trained AI play
+### 2. Watch a Trained AI Play
 ```bash
-python main.py watch
-python main.py watch --model models/checkpoints/ep_00500.pth --episodes 10
+# Run the best saved model with zero exploration (deterministic mode)
+python main.py watch --model models/best_model.pth --episodes 5
 ```
 
-### Play yourself (human mode)
+### 3. Play Yourself (Human Mode)
 ```bash
+# Test your reflexes on the replica canvas!
 python main.py play
 ```
-Controls: `SPACE` / `↑` = Jump, `↓` = Crouch
+*Controls: `SPACE` / `UP Arrow` = Jump, `DOWN Arrow` = Crouch.*
 
-### Antigravity Mode
+### 4. Play/Train in Antigravity Mode
 ```bash
-# Train antigravity AI
+# Train the gravity-flipping agent
 python main.py antigravity
 
-# Watch antigravity AI
-python main.py antigravity --watch
+# Watch the trained antigravity agent
+python main.py antigravity --watch --model models/best_model.pth
 ```
 
 ---
 
-## All CLI Options
+## 📈 Agent Training Progression
 
-```
-python main.py train [options]
-  --episodes N        Number of training episodes (default: 2000)
-  --headless          No browser window (faster)
-  --resume PATH       Resume from checkpoint
-  --frames N          Game frames per agent step (default: 4)
-  --no-plot           Disable live matplotlib graph
-  --lr FLOAT          Learning rate (default: 0.001)
-  --gamma FLOAT       Discount factor (default: 0.99)
-  --epsilon-decay F   Epsilon decay per episode (default: 0.995)
-  --batch-size N      Mini-batch size (default: 64)
-  --buffer N          Replay buffer size (default: 50000)
+Here is what to expect as the AI trains:
 
-python main.py watch [options]
-  --model PATH        Path to .pth checkpoint (default: models/best_model.pth)
-  --episodes N        How many games to watch (default: 5)
-
-python main.py antigravity [options]
-  --watch             Watch instead of training
-  --model PATH        Antigravity model path
-  --episodes N        (default: 2000)
-  --headless
-  --resume PATH
-```
+| Phase | Epochs | Agent Behavior |
+| :---: | :---: | :--- |
+| 👶 **Derpy Dino** | `0 - 100` | Explores randomly ($\epsilon \approx 1.0$). Constantly crashes into the first cactus. |
+| 🚶 **Toddler Step** | `100 - 300` | Begins to coordinate jumping distance. Clears single cacti occasionally. |
+| 🏃 **Competent Runner** | `300 - 600` | Reliably jumps over single/double cacti. Starts learning when to crouch. |
+| 🦅 **Sky Sweeper** | `600 - 1000` | Reacts to high speeds and handles low-flying birds and complex groupings. |
+| 👑 **Dino God** | `1000+` | Master class. Plays indefinitely, failing only to edge cases at terminal speed. |
 
 ---
 
-## State Vector (8 features fed to the neural network)
+## 📊 Neural Network Inputs & Rewards
 
-| Index | Feature | Description |
-|-------|---------|-------------|
-| 0 | `dist_to_next` | Distance to next obstacle ÷ screen width |
-| 1 | `obs_width` | Obstacle width ÷ 80 |
-| 2 | `obs_height` | Obstacle height ÷ ground_y |
-| 3 | `obs_type` | 0 = cactus, 1 = bird |
-| 4 | `bird_height` | Bird flight height ÷ ground_y (0 for cacti) |
-| 5 | `speed` | Current game speed ÷ 22 (max) |
-| 6 | `dino_y` | Dino air height ÷ ground_y (0 = on ground) |
-| 7 | `is_crouching` | 1 if crouching, else 0 |
+### State Vector (8-10 Normalized Dimensions)
+The network consumes a normalized vector of features representing the immediate environment:
 
-**Antigravity adds 2 more:**
-| 8 | `gravity_dir` | 1.0 = normal, 0.0 = inverted |
-| 9 | `time_since_flip` | Frames since last flip ÷ 300 |
+| Index | Feature | Description | Normalization |
+| :---: | :--- | :--- | :--- |
+| **0** | `dist_to_next` | Distance to oncoming obstacle | $\text{Distance} \div \text{Canvas Width}$ |
+| **1** | `obs_width` | Obstacle width | $\text{Width} \div 80$ |
+| **2** | `obs_height` | Obstacle height | $\text{Height} \div \text{Ground } Y$ |
+| **3** | `obs_type` | Obstacle classification | $0.0 = \text{Cactus}, 1.0 = \text{Bird}$ |
+| **4** | `bird_height` | Flight height (birds only) | $\text{Altitude} \div \text{Ground } Y$ |
+| **5** | `speed` | Speed of game | $\text{Speed} \div 22.0$ |
+| **6** | `dino_y` | Dino altitude above ground | $\text{Height} \div \text{Ground } Y$ |
+| **7** | `is_crouching` | Crouch state indicator | $1.0 = \text{Yes}, 0.0 = \text{No}$ |
+| **8** *(AG)* | `gravity_dir` | Active gravity direction | $1.0 = \text{Normal}, 0.0 = \text{Inverted}$ |
+| **9** *(AG)* | `time_since_flip` | Time elapsed since last flip | $\min(\text{Frames}, 300) \div 300$ |
 
----
-
-## Reward Function
-
-| Event | Reward |
-|-------|--------|
-| Survive one step | +0.1 |
-| Clear an obstacle | +5.0 |
-| Collision (game over) | −10.0 |
-| Antigravity: survive 60 frames after flip | +0.05 bonus |
+### Reward Structure
+*   **Step Survival**: `+0.1` reward per frame survived.
+*   **Obstacle Cleared**: `+5.0` reward for successfully crossing an obstacle.
+*   **Collision**: `-10.0` penalty (immediate game over).
+*   **Gravity Flip Survival (Antigravity Only)**: `+0.05` bonus per frame for the first 60 frames after a flip.
 
 ---
 
-## Learning Curve
+## 🎛️ Training Hyperparameters
 
-| Episodes | Expected Behaviour |
-|----------|-------------------|
-| 0–100 | Random, dies instantly |
-| 100–300 | Starts jumping occasionally |
-| 300–600 | Reliably jumps over cacti |
-| 600–1000 | Handles birds and high-speed cacti |
-| 1000+ | Near-perfect play; only rare birds cause failures |
+The default hyperparameters are pre-tuned for stable and fast convergence:
 
----
-
-## Antigravity Mode — Design Notes
-
-The Antigravity variant changes the AI's challenge significantly:
-
-- **Action 1** = `FLIP GRAVITY` (not jump). The dino flips between running on the floor and the ceiling.
-- **Obstacles** spawn on both floor and ceiling, with bias toward the current gravity surface.
-- **Extended state** (10-dim) includes gravity direction and time since last flip, so the agent can learn timing patterns.
-- **Reward shaping** gives a small bonus for surviving the first 60 frames after a gravity flip (the most dangerous window).
-
-The same DQN architecture works — only the state size (8→10) and action semantics change.
+*   **Learning Rate ($\alpha$)**: `1e-3` (Optimizer: Adam)
+*   **Discount Factor ($\gamma$)**: `0.99` (High priority on long-term survival)
+*   **Exploration Rate ($\epsilon$)**: Starts at `1.0`, decays by `0.995` per episode, minimum `0.01`
+*   **Batch Size**: `64`
+*   **Replay Buffer Capacity**: `50,000` transitions
+*   **Target Network Sync**: Every `1,000` steps
 
 ---
 
-## Troubleshooting
+## 🛠️ Troubleshooting
 
-### "ChromeDriver not found"
+#### 🔴 `ChromeDriver not found` or Version Mismatch
+The project uses `webdriver-manager` to automatically download the correct ChromeDriver. If you encounter issues, run:
 ```bash
-pip install webdriver-manager
-# webdriver-manager auto-downloads the correct ChromeDriver version
+pip install --upgrade webdriver-manager
 ```
+Also, ensure Google Chrome is updated to the latest version.
 
-### "Chrome not found" / browser doesn't open
-- Make sure Google Chrome is installed
-- Try: `where chrome` in cmd — if not found, install Chrome from google.com/chrome
-
-### Training is very slow
+#### 🔴 Training runs slowly
+To maximize training speed, use the `--headless` flag. This disables browser rendering and Selenium UI synchronization:
 ```bash
-python main.py train --headless --frames 6
-# --headless removes rendering overhead
-# --frames 6 skips more frames per decision (less frequent updates)
+python main.py train --headless
 ```
 
-### Game crashes mid-training
-The trainer automatically detects browser errors and saves a checkpoint. Resume with:
-```bash
-python main.py train --resume models/best_model.pth
-```
-
-### `import torch` fails
+#### 🔴 `import torch` fails
+If PyTorch is not configured for your environment, install the CPU-optimized wheel:
 ```bash
 pip install torch --index-url https://download.pytorch.org/whl/cpu
 ```
 
-### Live plot not showing
-```bash
-pip install matplotlib
-# On some systems, change backend in plotter.py: matplotlib.use("Qt5Agg")
-```
-
 ---
 
-## Performance Evaluation
-
-After training, evaluate the model objectively:
-```bash
-python main.py watch --episodes 20
-```
-This runs 20 episodes with **no exploration** (ε=0) and reports:
-- Score per episode
-- Average score
-- Best score
-
-A well-trained agent should achieve average scores of **500–1500** within 1000 training episodes.
-
----
-
-## Model Checkpoints
-
-| File | Saved when |
-|------|-----------|
-| `models/best_model.pth` | New high score is reached |
-| `models/final_model.pth` | Training ends (any reason) |
-| `models/checkpoints/ep_NNNNN.pth` | Every 50 episodes |
-
-Each checkpoint contains: network weights, optimizer state, epsilon, step count, episode count. Training can be resumed from any checkpoint.
-
----
-
-## Dependencies
-
-| Package | Purpose |
-|---------|---------|
-| `torch` | DQN neural network (forward pass + training) |
-| `numpy` | State vector operations |
-| `selenium` | Controls Chrome browser |
-| `webdriver-manager` | Auto-downloads ChromeDriver |
-| `matplotlib` | Training graphs |
-
----
-
-*Built with ❤️ using Deep Q-Learning (DQN) + PyTorch + Selenium*
+*Made with ❤️ using Deep Q-Learning, PyTorch, and Selenium.*
